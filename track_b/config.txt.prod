@@ -1,0 +1,31 @@
+# Track B Hardened Linux - Production config.txt for Raspberry Pi 5 / CM5
+# Wrap this file + kernel + DTB + initramfs inside signed boot.img (+ boot.sig)
+# Source: https://www.raspberrypi.com/documentation/computers/config_txt.html
+arm_64bit=1
+boot_ramdisk=1
+
+# Suppress early firmware UART logging (ETSI EN 303 645 hardening)
+uart_2ndstage=0
+enable_jtag_gpio=0
+
+# Disable splash & unnecessary auto-detection
+disable_splash=1
+camera_auto_detect=0
+display_auto_detect=1
+
+# Display / GPU: DRM/KMS + VideoCore VII V3D with pinned 256 MiB CMA budget
+# Verify default CMA on exact kernel build; tune to cma-512 only if multi-layer 4K required.
+dtoverlay=vc4-kms-v3d-pi5,cma-256
+
+# Radios: disable Bluetooth permanently; disable WiFi on offline-only SKUs
+dtoverlay=disable-bt
+# Uncomment for non-wireless / air-gapped SKU:
+#dtoverlay=disable-wifi-pi5
+
+# Sensors off USB: GNSS on RP1 UART0, IMU/Touch on SPI/I2C
+dtoverlay=uart0-pi5
+dtparam=spi=on
+dtparam=i2c_arm=on
+
+# External TPM 2.0 (select matching overlay for hardware rev; verify kernel 6.12+)
+#dtoverlay=tpm-slb9670

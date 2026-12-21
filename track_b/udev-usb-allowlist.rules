@@ -1,0 +1,17 @@
+# Track B Hardened Linux - Default-deny USB authorization policy
+# Install to /etc/udev/rules.d/01-usb-allowlist.rules
+# Also set kernel cmdline or init script:
+#   for h in /sys/bus/usb/devices/usb*; do echo 0 > "$h/authorized_default"; done
+# Do NOT install udisks2 / usbmount / desktop automounters.
+
+# Deny all newly attached USB devices by default
+ACTION=="add", SUBSYSTEM=="usb", ATTR{bDeviceClass}!="09", ATTR{authorized}="0"
+
+# Allow root hubs only (max topology depth enforced by kernel/guard)
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{bDeviceClass}=="09", ATTR{bDeviceSubClass}=="00", TEST=="maxchild", ATTR{authorized}="1"
+
+# Example allowlist entry (replace with exact production GNSS/service-cradle VID:PID + class):
+# ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="1546", ATTR{idProduct}=="01a9", ATTR{bDeviceClass}=="02", ATTR{authorized}="1"
+
+# Explicit deny for HID keyboard/mouse spoofing (BadUSB defense) unless specifically approved
+ACTION=="add", SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:030101:*", ATTR{authorized}="0"

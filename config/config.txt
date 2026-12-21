@@ -1,0 +1,23 @@
+# Pi5NavOS - Track A Raspberry Pi 5 / CM5 config.txt (DEV profile)
+# Note: Pi 5 does NOT use start4.elf or fixup4.dat on the boot partition.
+arm_64bit=1
+kernel=kernel_2712.img
+kernel_address=0x80000
+
+# Debug UART on 3-pin header (set to 0 in production lockdown)
+uart_2ndstage=1
+
+# Hardware-disable onboard CYW43455 WiFi & Bluetooth (Track A offline-only policy)
+dtoverlay=disable-wifi-pi5
+dtoverlay=disable-bt
+
+# Never enable JTAG GPIO on production units
+enable_jtag_gpio=0
+
+# Route GNSS to RP1 UART0 (GPIO 14/15) without USB
+dtoverlay=uart0-pi5
+
+# Optional: disable camera/audio auto-detect to trim boot surface
+camera_auto_detect=0
+display_auto_detect=1
+disable_splash=1

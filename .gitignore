@@ -1,0 +1,31 @@
+# Secrets, keys, and local environment files (NEVER commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*priv*.json
+*secret*
+credentials*.json
+id_rsa*
+id_ed25519*
+
+# Local databases / runtime dumps
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Build outputs & Python caches
+build/
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.elf
+*.map
+*.img
+*.navimg
+!maps/campus.mappack

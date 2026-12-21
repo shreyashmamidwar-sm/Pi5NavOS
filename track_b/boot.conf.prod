@@ -1,0 +1,13 @@
+# Track B Hardened Linux - Production rpi-eeprom boot.conf
+# WARNING: Enabling program_pubkey=1, revoke_devkey=1, program_jtag_lock=1, program_arb=1
+# in secure-boot-recovery5/config.txt permanently burns BCM2712 OTP fuses.
+# Test on >=3 sacrificial units before factory batch fusing!
+[all]
+BOOT_UART=0
+WAKE_ON_GPIO=0
+POWER_OFF_ON_HALT=1
+# Boot strictly from internal eMMC/SD (0xf1); remove USB (4), NVMe (6), Network (2)
+BOOT_ORDER=0xf1
+SIGNED_BOOT=1
+FREEZE_VERSION=1
+ENABLE_SELF_UPDATE=0
