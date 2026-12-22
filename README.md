@@ -75,8 +75,7 @@ Pi5NavOS/
 
 ### 1. Run Host Tests, Security Scan & Blob Governance (Python 3)
 ```powershell
-cd 'C:\Users\shrey\OneDrive\Desktop\Pi5NavOS'
-.\build.ps1
+cd 'C:\ ---path of file ----
 # Or directly:
 python tests\run_host_tests.py
 ```
@@ -84,7 +83,7 @@ python tests\run_host_tests.py
 ### 2. Run the 3D Local Dev Simulator in VS Code (`127.0.0.1:8000`)
 Requires `fastapi`, `uvicorn`, and `pydantic`. Keep `--host 127.0.0.1` (localhost only).
 ```powershell
-cd 'C:\Users\shrey\OneDrive\Desktop\Pi5NavOS'
+cd 'C:\ ---path of file ----
 python -m uvicorn tools.sim_server:app --host 127.0.0.1 --port 8000 --reload
 ```
 Open **`http://127.0.0.1:8000`** in your browser (`Ctrl + F5` after UI updates):
