@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pi5NavOS Local Dev Simulator — 3D Map</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0b1017; color: #e2e8f0; display: grid; grid-template-columns: minmax(520px, 56%) 1fr; height: 100vh; overflow: hidden; }
+  #map-col { display: flex; flex-direction: column; background: radial-gradient(circle at 50% 35%, #192434 0%, #0d131c 100%); border-right: 1px solid #243042; height: 100vh; }
+  #view-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; background: rgba(15, 23, 34, 0.92); border-bottom: 1px solid #243042; font-size: 12px; color: #cbd5e1; }
+  #view-bar label { display: inline-flex; align-items: center; gap: 5px; }
+  #view-bar input[type="range"] { width: 84px; accent-color: #0ea5e9; cursor: pointer; }
+  #canvas-wrap { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  #hint { position: absolute; bottom: 10px; left: 12px; font-size: 11px; color: #94a3b8; background: rgba(11, 16, 23, 0.72); padding: 4px 8px; border-radius: 5px; border: 1px solid #243042; pointer-events: none; }
+  #panel { padding: 16px 20px; overflow-y: auto; height: 100vh; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h3 { font-size: 14px; margin: 16px 0 6px; color: #f1f5f9; }
+  .sub { font-size: 12px; color: #94a3b8; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  select, button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
+  button:hover { background: #2c3b52; }
+  button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
+  button.danger { background: #991b1b; border-color: #b91c1c; }
+  button.active { background: #0369a1; border-color: #38bdf8; }
+  pre { background: #080c12; border: 1px solid #243042; border-radius: 6px; padding: 10px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin: 0; }
+  ol { font-size: 12px; line-height: 1.55; max-height: 230px; overflow-y: auto; background: #080c12; border: 1px solid #243042; border-radius: 6px; padding: 10px 10px 10px 28px; margin: 0; }
+  .legend { display: flex; gap: 12px; font-size: 11px; color: #94a3b8; margin-top: 8px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+  <div id="map-col">
+    <div id="view-bar">
+      <button id="btn-3d" class="active">3D View</button>
+      <button id="btn-2d">2D Top</button>
+      <label>Tilt <input id="tilt" type="range" min="0" max="62" value="48"></label>
+      <label>Rotate <input id="yaw" type="range" min="-180" max="180" value="-24"></label>
+      <label><input id="chk-labels" type="checkbox" checked> Labels</label>
+      <label><input id="chk-anim" type="checkbox" checked> Flow</label>
+      <button id="btn-reset">Reset</button>
+    </div>
+    <div id="canvas-wrap">
+      <canvas id="map"></canvas>
+      <div id="hint">Drag: rotate · Shift+drag: pan · Wheel: zoom · Blue arrows point START → END</div>
+    </div>
+  </div>
+
+  <div id="panel">
+    <h1>Pi5NavOS — Local Dev Simulator</h1>
+    <div class="sub">Mapping geometry only · 127.0.0.1 only · Separate from bare-metal AArch64 kernel</div>
+
+    <div class="row">
+      <label>From <select id="src"></select></label>
+      <label>To <select id="dst"></select></label>
+      <button class="primary" id="btn-route">Route</button>
+      <button id="btn-swap">Swap</button>
+      <button id="btn-clear-blocks">Clear Blocks</button>
+    </div>
+
+    <div class="row">
+      <button class="danger" data-case="kidnapped">Case 1: Kidnapped</button>
+      <button data-case="wheel_slip">Case 2: Wheel Slip</button>
+      <button class="danger" data-case="obstacle">Case 3: Obstacle Detour</button>
+      <button data-case="narrow_corridor">Case 4: Narrow / Dead End</button>
+      <button data-case="turn_90">Case 5: Turn 90°</button>
+      <button data-case="turn_180">Case 5: Turn 180°</button>
+      <button class="danger" data-case="sensor_dropout">Case 6: Sensor Dropout</button>
+    </div>
+
+    <div class="legend">
+      <span><i class="dot" style="background:#facc15"></i>Start</span>
+      <span><i class="dot" style="background:#22c55e"></i>End</span>
+      <span><i class="dot" style="background:#00e5ff"></i>Route (→ direction)</span>
+      <span><i class="dot" style="background:#ef4444"></i>Blocked edge</span>
+    </div>
+
+    <h3>Turn-by-Turn Directions</h3>
+    <div id="route-summary" class="sub">Select nodes and click Route.</div>
+    <ol id="steps"></ol>
+
+    <h3>Simulation Output</h3>
+    <pre id="sim-out">Click any Case button above to run against the Python mirror of kernel/robot_nav.c.</pre>
+  </div>
+
+<script>
+"use strict";
+
+// World-space center of campus geometry (mapping only)
+const WORLD_CX = 228;
+const WORLD_CY = 540;
+
+const KIND_STYLE = {
+  1: { roof: "#d4dbe3", wallA: "#93a1b2", wallB: "#6f7d8f", edge: "#e8edf3" }, // building
+  2: { roof: "#6cb234", wallA: "#4d8622", wallB: "#3b6819", edge: "#86cc49" }, // lawn
+  3: { roof: "#ecc480", wallA: "#c29b58", wallB: "#9b7a42", edge: "#f5dba8" }, // sports
+  4: { roof: "#dfca8d", wallA: "#a9965f", wallB: "#877647", edge: "#efe0b4" }, // parking
+  5: { roof: "#3ea8e2", wallA: "#257bb0", wallB: "#1b5f8a", edge: "#7dd3fc" }, // water
+  6: { roof: "#e65c42", wallA: "#b93d27", wallB: "#8f2c1b", edge: "#fca5a5" }, // gate
+};
+
+// Relative extruded heights for realistic 3D campus massing (local units)
+function featureHeight(f) {
+  if (f.kind === 2) return 2.2;
+  if (f.kind === 4) return 1.5;
+  if (f.kind === 3) return f.id === "BASKETBALL_COURT" ? 2.5 : 3.2;
+  if (f.kind === 5) return 3.0;
+  if (f.kind === 6) return 14;
+  // Buildings: varied architectural heights by block ID/footprint
+  const tall = {
+    VYAS: 38, VISHWAKARMA: 34, DNYANESHWARA: 36, VIVEKANAND: 34,
+    DHRUV: 32, CHANAKYA: 28, MAITREYI: 28, BHARDWAJ: 30, GARGI: 28,
+    AGASTYA: 26, SARASWATI: 26, GANGA: 26, SHRIRAJ_CANTEEN: 24,
+    DRONACHARYA: 22, KABIR: 24,
+  };
+  if (tall[f.id]) return tall[f.id];
+  const area = f.w * f.h;
+  if (area > 2000) return 26;
+  if (area > 800) return 20;
+  return 14;
+}
+
+let mapData = null;
+let activePath = [];
+let blockedEdges = [];
+
+// Interactive camera state
+const cam = {
+  yawDeg: -24,
+  tiltDeg: 48,
+  zoom: 0.92,
+  panX: 0,
+  panY: 16,
+  showLabels: true,
+  animate: true,
+};
+let animPhase = 0;
+let lastFrameMs = 0;
+
+const canvas = document.getElementById("map");
+const ctx = canvas.getContext("2d");
+
+function resizeCanvas() {
+  const wrap = document.getElementById("canvas-wrap");
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(320, wrap.clientWidth);
+  const h = Math.max(320, wrap.clientHeight);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.width = w + "px";
+  canvas.style.height = h + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function getViewportSize() {
+  return { w: canvas.clientWidth || 640, h: canvas.clientHeight || 720 };
+}
+
+function project(wx, wy, wz) {
+  const { w, h } = getViewportSize();
+  const yaw = (cam.yawDeg * Math.PI) / 180;
+  const tilt = (cam.tiltDeg * Math.PI) / 180;
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+  const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+
+  const dx = wx - WORLD_CX;
+  const dy = wy - WORLD_CY;
+  const rx = dx * cosY - dy * sinY;
+  const ry = dx * sinY + dy * cosY;
+
+  const camDist = 2000;
+  const denom = Math.max(450, camDist - ry * sinT);
+  const persp = camDist / denom;
+  const baseScale = Math.min(w / 520, h / 820) * cam.zoom * persp;
+
+  return {
+    x: w * 0.5 + cam.panX + rx * baseScale,
+    y: h * 0.5 + cam.panY + (ry * cosT - wz * sinT) * baseScale,
+    ry: ry,
+    persp: persp,
+    scale: baseScale,
+  };
+}
+
+function shadeHex(hex, factor) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((n & 255) * factor)));
+  return "rgb(" + r + "," + g + "," + b + ")";
+}
+
+function drawPoly(pts, fill, stroke, lw) {
+  if (pts.length < 3) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 0.8; ctx.stroke(); }
+}
+
+function drawGroundBase() {
+  // Elevated campus plinth + subtle architectural grid
+  const pad = 34;
+  const gx0 = 32 - pad, gy0 = 120 - pad, gx1 = 460 + pad, gy1 = 968 + pad;
+  const cTop = [project(gx0, gy0, 0), project(gx1, gy0, 0), project(gx1, gy1, 0), project(gx0, gy1, 0)];
+  const cBot = [project(gx0, gy0, -14), project(gx1, gy0, -14), project(gx1, gy1, -14), project(gx0, gy1, -14)];
+
+  // Slab sides
+  const faces = [0, 1, 2, 3].map(i => {
+    const j = (i + 1) % 4;
+    const avg = (cTop[i].ry + cTop[j].ry) * 0.5;
+    return { pts: [cTop[i], cTop[j], cBot[j], cBot[i]], avg };
+  }).sort((a, b) => a.avg - b.avg);
+  for (const fc of faces) drawPoly(fc.pts, "#101722", "#1e293b", 0.8);
+
+  // Slab top
+  drawPoly(cTop, "#17212e", "#2b394d", 1.2);
+
+  // Subtle grid lines on top
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+  ctx.lineWidth = 0.8;
+  for (let x = 40; x <= 460; x += 40) {
+    const a = project(x, gy0 + 10, 0.1), b = project(x, gy1 - 10, 0.1);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  for (let y = 120; y <= 960; y += 40) {
+    const a = project(gx0 + 10, y, 0.1), b = project(gx1 - 10, y, 0.1);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+
+  // Subtle North indicator arrow baked onto the ground slab (mapping orientation only)
+  const n0 = project(365, 860, 0.5), n1 = project(365, 795, 0.5);
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(n0.x, n0.y); ctx.lineTo(n1.x, n1.y); ctx.stroke();
+  drawArrowHead(n0.x, n0.y, n1.x, n1.y, 8, "rgba(226, 232, 240, 0.7)");
+  ctx.fillStyle = "rgba(226, 232, 240, 0.75)";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("N", n1.x, n1.y - 10);
+}
+
+function drawRoads() {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const r of mapData.roads) {
+    const pts = r.pts.map(p => project(p[0], p[1], 0.4));
+    if (pts.length < 2) continue;
+    const wAvg = pts[Math.floor(pts.length / 2)].scale;
+
+    // Road curb shadow
+    ctx.strokeStyle = "#2b3544";
+    ctx.lineWidth = Math.max(3, (r.width + 2.5) * wAvg);
+    ctx.beginPath();
+    pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+    ctx.stroke();
+
+    // Road asphalt surface
+    ctx.strokeStyle = "#475261";
+    ctx.lineWidth = Math.max(2, r.width * wAvg);
+    ctx.beginPath();
+    pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+    ctx.stroke();
+
+    // Subtle centerline dashes on main wide roads
+    if (r.width >= 12) {
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.22)";
+      ctx.lineWidth = Math.max(1, 1.1 * wAvg);
+      ctx.setLineDash([7 * wAvg, 8 * wAvg]);
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+}
+
+function rectCorners(x, y, w, h) {
+  return [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ];
+}
+
+function circleCorners(x, y, w, h, segs) {
+  const cx = x + w * 0.5, cy = y + h * 0.5, rx = w * 0.5, ry = h * 0.5;
+  const arr = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    arr.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+  }
+  return arr;
+}
+
+function drawExtrudedFeature(f) {
+  const st = KIND_STYLE[f.kind] || KIND_STYLE[1];
+  const h = featureHeight(f);
+  const basePts = (f.shape === 2)
+    ? circleCorners(f.x, f.y, f.w, f.h, 20)
+    : rectCorners(f.x, f.y, f.w, f.h);
+
+  // Soft cast shadow on ground plane (sunlight from NW -> shadow toward SE)
+  if (cam.tiltDeg > 3 && (f.kind === 1 || f.kind === 6)) {
+    const shOff = h * 0.42;
+    const shPts = basePts.map(p => project(p[0] + shOff, p[1] + shOff * 0.65, 0.55));
+    drawPoly(shPts, "rgba(2, 6, 12, 0.42)", null, 0);
+  }
+
+  const bot = basePts.map(p => project(p[0], p[1], 0.6));
+  const top = basePts.map(p => project(p[0], p[1], h));
+
+  // Directional sun shading vector in rotated view
+  const yaw = (cam.yawDeg * Math.PI) / 180;
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+  const n = basePts.length;
+
+  const sideFaces = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ex = basePts[j][0] - basePts[i][0];
+    const ey = basePts[j][1] - basePts[i][1];
+    const elen = Math.hypot(ex, ey) || 1;
+    // Outward normal for CW world coords
+    const nx = ey / elen, ny = -ex / elen;
+    const rnx = nx * cosY - ny * sinY;
+    const rny = nx * sinY + ny * cosY;
+    const sunDot = (-0.62 * nx + 0.78 * ny);
+    const shade = 0.68 + 0.34 * ((sunDot + 1) * 0.5);
+    const avgDepth = (bot[i].ry + bot[j].ry) * 0.5;
+    sideFaces.push({ i, j, shade, avgDepth, rny, rnx });
+  }
+  // Painter's sort: draw farthest side walls first, closest last
+  sideFaces.sort((a, b) => a.avgDepth - b.avgDepth);
+
+  for (const sf of sideFaces) {
+    const quad = [bot[sf.i], bot[sf.j], top[sf.j], top[sf.i]];
+    const wallBase = (sf.shade > 0.85) ? st.wallA : st.wallB;
+    drawPoly(quad, shadeHex(wallBase, 0.82 + sf.shade * 0.25), "rgba(15,23,42,0.28)", 0.5);
+  }
+
+  // Roof cap
+  drawPoly(top, st.roof, st.edge, f.kind === 1 ? 0.9 : 0.7);
+
+  // Subtle architectural roof details
+  if (f.id === "BASKETBALL_COURT") {
+    const mid = [
+      project(f.x + 2, f.y + f.h * 0.5, h + 0.2),
+      project(f.x + f.w - 2, f.y + f.h * 0.5, h + 0.2),
+    ];
+    ctx.strokeStyle = "rgba(255,255,255,0.65)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(mid[0].x, mid[0].y); ctx.lineTo(mid[1].x, mid[1].y); ctx.stroke();
+  } else if (f.id === "SPORTS_COMPLEX") {
+    const inner = rectCorners(f.x + 20, f.y + 18, f.w - 34, f.h - 46).map(p => project(p[0], p[1], h + 0.25));
+    drawPoly(inner, "rgba(217, 165, 86, 0.38)", "rgba(255,255,255,0.45)", 0.9);
+  } else if (f.kind === 1 && f.shape === 1 && f.w >= 26 && f.h >= 24) {
+    // Inner roof skylight / parapet recess for 3D crispness
+    const pad = Math.min(5, f.w * 0.16, f.h * 0.16);
+    const inner = rectCorners(f.x + pad, f.y + pad, f.w - pad * 2, f.h - pad * 2).map(p => project(p[0], p[1], h + 0.15));
+    drawPoly(inner, "rgba(15, 23, 42, 0.08)", "rgba(255,255,255,0.28)", 0.6);
+  } else if (f.id === "FOUNTAIN_VIVEKANAND") {
+    const c = project(f.x + f.w * 0.5, f.y + f.h * 0.5, h + 0.2);
+    ctx.fillStyle = "rgba(186, 230, 253, 0.7)";
+    ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(2, f.w * 0.22 * c.scale), 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawArrowHead(x0, y0, x1, y1, size, fillColor, strokeColor) {
+  const ang = Math.atan2(y1 - y0, x1 - x0);
+  const wing = 0.52;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - size * Math.cos(ang - wing), y1 - size * Math.sin(ang - wing));
+  ctx.lineTo(x1 - size * 0.58 * Math.cos(ang), y1 - size * 0.58 * Math.sin(ang));
+  ctx.lineTo(x1 - size * Math.cos(ang + wing), y1 - size * Math.sin(ang + wing));
+  ctx.closePath();
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+  if (strokeColor) {
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function buildRouteWorldSegments() {
+  const byId = Object.fromEntries(mapData.nodes.map(n => [n.id, n]));
+  const pts = [];
+  for (const id of activePath) {
+    if (byId[id]) pts.push(byId[id]);
+  }
+  const segs = [];
+  let totalLen = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 0.001) continue;
+    segs.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, len, s0: totalLen, s1: totalLen + len });
+    totalLen += len;
+  }
+  return { pts, segs, totalLen };
+}
+
+function sampleRouteAt(segs, totalLen, dist) {
+  const d = Math.max(0, Math.min(totalLen, dist));
+  for (const sg of segs) {
+    if (d <= sg.s1 || sg === segs[segs.length - 1]) {
+      const t = (d - sg.s0) / sg.len;
+      return {
+        x: sg.ax + (sg.bx - sg.ax) * t,
+        y: sg.ay + (sg.by - sg.ay) * t,
+        tx: (sg.bx - sg.ax) / sg.len,
+        ty: (sg.by - sg.ay) / sg.len,
+      };
+    }
+  }
+  return null;
+}
+
+function drawBlockedEdges() {
+  ctx.strokeStyle = "#ef4444";
+  ctx.lineWidth = 4;
+  ctx.setLineDash([7, 5]);
+  for (const ei of blockedEdges) {
+    const e = mapData.edges[ei];
+    if (!e) continue;
+    const a = mapData.nodes[e.a], b = mapData.nodes[e.b];
+    const pa = project(a.x, a.y, 4), pb = project(b.x, b.y, 4);
+    ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+    const mx = (pa.x + pb.x) * 0.5, my = (pa.y + pb.y) * 0.5;
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "#fca5a5";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(mx - 6, my - 6); ctx.lineTo(mx + 6, my + 6);
+    ctx.moveTo(mx + 6, my - 6); ctx.lineTo(mx - 6, my + 6);
+    ctx.stroke();
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([7, 5]);
+  }
+  ctx.setLineDash([]);
+}
+
+function drawRouteAndArrows() {
+  if (activePath.length < 2) return;
+  const { pts, segs, totalLen } = buildRouteWorldSegments();
+  if (segs.length === 0) return;
+
+  const wz = 4.2; // Float cleanly above asphalt road surface
+  const p2d = pts.map(p => project(p.x, p.y, wz));
+
+  // Outer dark casing for high contrast over light roofs/roads
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(8, 25, 42, 0.85)";
+  ctx.lineWidth = 9.5;
+  ctx.beginPath();
+  p2d.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+  ctx.stroke();
+
+  // Blue glow under-stroke
+  ctx.strokeStyle = "rgba(14, 165, 233, 0.55)";
+  ctx.lineWidth = 7.2;
+  ctx.beginPath();
+  p2d.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+  ctx.stroke();
+
+  // Main bright cyan-blue route ribbon
+  ctx.strokeStyle = "#00e5ff";
+  ctx.lineWidth = 4.0;
+  ctx.beginPath();
+  p2d.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+  ctx.stroke();
+
+  // Repeated directional chevrons pointing STRICTLY START -> END along the entire blue line
+  const spacing = 36;
+  const offset = cam.animate ? (animPhase % spacing) : spacing * 0.5;
+  for (let d = Math.max(12, offset); d <= totalLen - 12; d += spacing) {
+    const smp = sampleRouteAt(segs, totalLen, d);
+    if (!smp) continue;
+    const tail = project(smp.x - smp.tx * 7, smp.y - smp.ty * 7, wz + 0.5);
+    const tip  = project(smp.x + smp.tx * 7, smp.y + smp.ty * 7, wz + 0.5);
+    drawArrowHead(tail.x, tail.y, tip.x, tip.y, 11.5, "#ffffff", "#0284c7");
+  }
+
+  // Prominent gliding navigation pointer (START -> END cycle)
+  if (cam.animate && totalLen > 20) {
+    const travelDist = (animPhase * 2.1) % totalLen;
+    const nav = sampleRouteAt(segs, totalLen, travelDist);
+    if (nav) {
+      const pPos = project(nav.x, nav.y, wz + 3);
+      const pTip = project(nav.x + nav.tx * 12, nav.y + nav.ty * 12, wz + 3);
+      ctx.fillStyle = "rgba(0, 229, 255, 0.28)";
+      ctx.beginPath(); ctx.arc(pPos.x, pPos.y, 13, 0, Math.PI * 2); ctx.fill();
+      drawArrowHead(pPos.x, pPos.y, pTip.x, pTip.y, 15, "#facc15", "#0f172a");
+    }
+  }
+
+  // Floating 3D Start & End pin markers
+  drawPin(pts[0], "#facc15", "START", wz + 2);
+  drawPin(pts[pts.length - 1], "#22c55e", "END", wz + 2);
+}
+
+function drawPin(node, color, label, baseZ) {
+  const foot = project(node.x, node.y, baseZ);
+  const head = project(node.x, node.y, baseZ + 38);
+
+  // Pulsing ground ring
+  const pulse = cam.animate ? (1 + 0.35 * Math.sin(animPhase * 0.14)) : 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(foot.x, foot.y, 7 * pulse, 0, Math.PI * 2); ctx.stroke();
+
+  // Vertical pin stem
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.moveTo(foot.x, foot.y); ctx.lineTo(head.x, head.y); ctx.stroke();
+
+  // Pin head dot
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(head.x, head.y, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // Label pill
+  const text = label + " · " + node.id;
+  ctx.font = "bold 11px system-ui, sans-serif";
+  const tw = ctx.measureText(text).width + 12;
+  const px = head.x - tw * 0.5, py = head.y - 30;
+  ctx.fillStyle = "rgba(11, 16, 23, 0.9)";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(px, py, tw, 19, 5);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#f8fafc";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, head.x, py + 9.5);
+}
+
+function drawLabels() {
+  if (!cam.showLabels) return;
+  const activeSet = new Set(activePath);
+  ctx.font = "600 9.5px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const f of mapData.features) {
+    if (f.kind !== 1 && f.kind !== 3 && f.kind !== 6) continue;
+    if (f.w * f.h < 420 && !activeSet.has(f.id)) continue;
+    const h = featureHeight(f);
+    const c = project(f.x + f.w * 0.5, f.y + f.h * 0.5, h + 3);
+    const shortName = f.id.replace(/_/g, " ");
+    const tw = ctx.measureText(shortName).width + 6;
+    ctx.fillStyle = "rgba(11, 16, 23, 0.72)";
+    ctx.fillRect(c.x - tw * 0.5, c.y - 6.5, tw, 13);
+    ctx.fillStyle = activeSet.has(f.id) ? "#38bdf8" : "#e2e8f0";
+    ctx.fillText(shortName, c.x, c.y + 0.5);
+  }
+}
+
+function draw() {
+  if (!mapData) return;
+  const { w, h } = getViewportSize();
+  ctx.clearRect(0, 0, w, h);
+
+  drawGroundBase();
+  drawRoads();
+
+  // Sort ground areas first (depth-sorted), then tall structures (painter's depth sort)
+  const lowFeatures = [];
+  const tallFeatures = [];
+  for (const f of mapData.features) {
+    const pCenter = project(f.x + f.w * 0.5, f.y + f.h * 0.5, 0);
+    const item = { f, depth: pCenter.ry };
+    if (f.kind === 2 || f.kind === 3 || f.kind === 4) lowFeatures.push(item);
+    else tallFeatures.push(item);
+  }
+  lowFeatures.sort((a, b) => a.depth - b.depth);
+  tallFeatures.sort((a, b) => a.depth - b.depth);
+
+  for (const item of lowFeatures) drawExtrudedFeature(item.f);
+  drawBlockedEdges();
+  for (const item of tallFeatures) drawExtrudedFeature(item.f);
+
+  // Subtle routing nodes along ground
+  for (const n of mapData.nodes) {
+    const p = project(n.x, n.y, 1.8);
+    ctx.fillStyle = "rgba(226, 232, 240, 0.45)";
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Always draw route + directional arrows + Start/End pins crisply on top
+  drawRouteAndArrows();
+  drawLabels();
+}
+
+function tick(nowMs) {
+  if (!lastFrameMs) lastFrameMs = nowMs;
+  const dt = Math.min(80, nowMs - lastFrameMs);
+  lastFrameMs = nowMs;
+  if (cam.animate) {
+    animPhase += dt * 0.048; // smooth marching arrow speed
+    draw();
+  }
+  requestAnimationFrame(tick);
+}
+
+// Mouse / touch interaction: drag = rotate, Shift+drag = pan, wheel = zoom
+let drag = null;
+canvas.addEventListener("pointerdown", e => {
+  canvas.setPointerCapture(e.pointerId);
+  drag = { x: e.clientX, y: e.clientY, yaw: cam.yawDeg, tilt: cam.tiltDeg, px: cam.panX, py: cam.panY, pan: e.shiftKey || e.button === 2 };
+});
+canvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (drag.pan) {
+    cam.panX = drag.px + dx;
+    cam.panY = drag.py + dy;
+  } else {
+    cam.yawDeg = ((drag.yaw + dx * 0.45 + 180) % 360 + 360) % 360 - 180;
+    cam.tiltDeg = Math.max(0, Math.min(62, drag.tilt + dy * 0.35));
+    syncSliders();
+  }
+  draw();
+});
+canvas.addEventListener("pointerup", () => { drag = null; });
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.08 : 0.92;
+  cam.zoom = Math.max(0.45, Math.min(3.0, cam.zoom * factor));
+  draw();
+}, { passive: false });
+
+function syncSliders() {
+  document.getElementById("tilt").value = String(Math.round(cam.tiltDeg));
+  document.getElementById("yaw").value = String(Math.round(cam.yawDeg));
+  document.getElementById("btn-3d").classList.toggle("active", cam.tiltDeg > 5);
+  document.getElementById("btn-2d").classList.toggle("active", cam.tiltDeg <= 5);
+}
+
+async function runRoute() {
+  const src = document.getElementById("src").value;
+  const dst = document.getElementById("dst").value;
+  const res = await fetch("/api/route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ src, dst, blocked_edges: blockedEdges }),
+  });
+  const data = await res.json();
+  const sum = document.getElementById("route-summary");
+  const ol = document.getElementById("steps");
+  ol.replaceChildren();
+  if (!data.reachable) {
+    activePath = [];
+    sum.textContent = "Status: " + (data.status || "Goal Unreachable");
+    draw();
+    return;
+  }
+  activePath = data.path;
+  sum.textContent = src + " → " + dst + " · cost=" + data.cost_px + " px · " + data.steps.length + " steps";
+  for (const s of data.steps) {
+    const li = document.createElement("li");
+    li.textContent = s.turn + " (" + s.heading + ") " + s.dist_px + "px → " + s.to;
+    ol.appendChild(li);
+  }
+  draw();
+}
+
+async function init() {
+  resizeCanvas();
+  window.addEventListener("resize", () => { resizeCanvas(); draw(); });
+
+  document.getElementById("btn-3d").addEventListener("click", () => { cam.yawDeg = -24; cam.tiltDeg = 48; syncSliders(); draw(); });
+  document.getElementById("btn-2d").addEventListener("click", () => { cam.yawDeg = 0; cam.tiltDeg = 0; syncSliders(); draw(); });
+  document.getElementById("btn-reset").addEventListener("click", () => { cam.yawDeg = -24; cam.tiltDeg = 48; cam.zoom = 0.92; cam.panX = 0; cam.panY = 16; syncSliders(); draw(); });
+  document.getElementById("tilt").addEventListener("input", e => { cam.tiltDeg = Number(e.target.value); syncSliders(); draw(); });
+  document.getElementById("yaw").addEventListener("input", e => { cam.yawDeg = Number(e.target.value); syncSliders(); draw(); });
+  document.getElementById("chk-labels").addEventListener("change", e => { cam.showLabels = e.target.checked; draw(); });
+  document.getElementById("chk-anim").addEventListener("change", e => { cam.animate = e.target.checked; draw(); });
+
+  mapData = await (await fetch("/api/map")).json();
+  const srcSel = document.getElementById("src");
+  const dstSel = document.getElementById("dst");
+  for (const n of mapData.nodes) {
+    const o1 = document.createElement("option"); o1.value = n.id; o1.textContent = n.id; srcSel.appendChild(o1);
+    const o2 = document.createElement("option"); o2.value = n.id; o2.textContent = n.id; dstSel.appendChild(o2);
+  }
+  srcSel.value = "KABIR";
+  dstSel.value = "DNYANESHWARA";
+  document.getElementById("btn-route").addEventListener("click", runRoute);
+  document.getElementById("btn-swap").addEventListener("click", () => {
+    const tmp = srcSel.value; srcSel.value = dstSel.value; dstSel.value = tmp; runRoute();
+  });
+  document.getElementById("btn-clear-blocks").addEventListener("click", () => { blockedEdges = []; runRoute(); });
+  for (const btn of document.querySelectorAll("button[data-case]")) {
+    btn.addEventListener("click", async () => {
+      const c = btn.getAttribute("data-case");
+      const res = await fetch("/api/sim/case", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case: c }),
+      });
+      const data = await res.json();
+      document.getElementById("sim-out").textContent = JSON.stringify(data, null, 2);
+      if (c === "obstacle" && Array.isArray(data.blocked_edge_indices)) {
+        blockedEdges = data.blocked_edge_indices;
+        srcSel.value = "MAIN_GATE";
+        dstSel.value = "VYAS";
+        await runRoute();
+      }
+    });
+  }
+  await runRoute();
+  requestAnimationFrame(tick);
+}
+init();
+</script>
+</body>
+</html>
