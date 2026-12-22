@@ -108,38 +108,6 @@ make prod TARGET=rpi5 CROSS=aarch64-none-elf-
 
 ---
 
-## How to Update Your GitHub Repository
-
-Before pushing any change, always run the test & secret scan:
-```powershell
-python tools\security_scan.py
-python tests\run_host_tests.py
-```
-
-### Option A — GitHub Desktop (Recommended)
-1. Open **GitHub Desktop** (if not added yet: **File → Add Local Repository…** → choose `C:\Users\shrey\OneDrive\Desktop\Pi5NavOS`).
-2. Review the changed files in the left pane (confirm no `.env`, `.pem`, `.key`, or `build/` files appear — `.gitignore` already blocks them).
-3. Enter a short commit **Summary** (e.g. `Add 3D map view, route arrows, and update README`).
-4. Click **Commit to main**.
-5. Click **Push origin** (or **Publish repository** on first push, checking **☑ Keep this code private** if you want it private).
-
-### Option B — Command Line (PowerShell)
-If `git` is not on your `PATH`, use GitHub Desktop's bundled `git.exe`:
-```powershell
-cd 'C:\Users\shrey\OneDrive\Desktop\Pi5NavOS'
-$git = "$env:LOCALAPPDATA\GitHubDesktop\app-3.6.6\resources\app\git\cmd\git.exe"
-
-# First time only (replace with your real Private repo URL):
-# & $git remote add origin https://github.com/shreyashmamidwar-sm/Pi5NavOS.git
-
-# Every update:
-& $git status
-& $git add .
-& $git commit -m "Describe your update"
-& $git push -u origin main
-```
-*(After the first `-u origin main`, subsequent pushes can just run `& $git push`. If GitHub Desktop updates its folder version later, update `app-3.6.6` or install standard Git for Windows.)*
-
 ---
 
 ## Honest Status & Limitations
